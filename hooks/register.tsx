@@ -7,6 +7,11 @@ const limits = atom({ plugin: 'fahad-project-memory', key: 'limits' } as const, 
 const ctx = atom({ plugin: 'fahad-project-memory', key: 'ctx' } as const, 0)
 const tick = atom({ plugin: 'fahad-project-memory', key: 'tick' } as const, 0)
 
+const line = (ls: Limit[], c: number) => {
+  const part = (k: string, n: string) => { const w = ls.find(l => l.kind === k); return w ? `${n} ${w.percentUsed}%` : '' }
+  return [part('five_hour', 'Session'), part('seven_day', 'Week'), c ? `Context ${c}%` : ''].filter(Boolean).join('  |  ')
+}
+
 const BAR = 12
 const color = (p: number) => (p >= 85 ? 'red' : p >= 60 ? 'yellow' : 'green')
 const clockGlyph = (p: number) => (p < 12.5 ? '○' : p < 37.5 ? '◔' : p < 62.5 ? '◑' : p < 87.5 ? '◕' : '●')
@@ -31,6 +36,7 @@ export const register: Register = on => {
     const u = await $.session.usage()
     await update($, limits, () => u.rateLimits as Limit[])
     await update($, ctx, () => u.context.percent ?? 0)
+    $.ui.status(line(u.rateLimits as Limit[], u.context.percent ?? 0) || undefined) // fallback where the band is not drawn
     $.clock.every(60000, () => update($, tick, n => n + 1)) // redraw the countdown each minute
     return next(e)
   })
@@ -38,6 +44,7 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('rateLimits')) await update($, limits, () => e.rateLimits as Limit[])
     if (e.changed.includes('context')) await update($, ctx, () => e.context.percent ?? 0)
+    $.ui.status(line(e.rateLimits as Limit[], e.context.percent ?? 0) || undefined)
     return next(e)
   })
 
@@ -47,6 +54,7 @@ export const register: Register = on => {
 
   // Compaction: ask the summarizer to keep exact asks and decisions; the full record is saved by the PreCompact hook.
   on('session.compact', async ($, e, next) => {
+    $.ui.toast("Compacting context. A full record is saved first, don't worry.")
     try {
       return await next({ ...e, instructions: `${e.instructions ?? ''} Keep every user request, decision, file path and open task exactly; a full record is saved on disk, so mention where details were dropped.`.trim() })
     } catch {

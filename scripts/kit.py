@@ -169,10 +169,16 @@ def post_compact(d):
     if r and os.path.exists(card_path(slug_of(root))):
         try: mem_log(f"context compacted ({d.get('trigger', '?')}); full record {r}", root)
         except Exception: pass
+    print(json.dumps({"systemMessage": compact_msg(d.get("cwd") or os.getcwd())}))
 
 # ---------- hooks ----------
-def emit(event, ctx):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": ctx}}))
+def emit(event, ctx, msg=None):
+    o = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": ctx}}
+    if msg: o["systemMessage"] = msg   # shown to the user in the UI, not sent to the model
+    print(json.dumps(o))
+
+def compact_msg(cwd):
+    return f"Context was compacted, but don't worry: {owner(cwd)} has taken care of it. The full record is saved and work continues from it."
 
 def hook_session_start(d):
     cwd = d.get("cwd") or os.getcwd(); slug, new = mem_init(cwd); root = root_of(cwd)
@@ -187,8 +193,8 @@ def hook_session_start(d):
     parts.append(usage_line())
     if d.get("source") == "compact":
         r = latest_record(slug)
-        if r: parts.insert(0, f"CONTEXT WAS JUST COMPACTED. The summary may have dropped detail. Nothing is lost: read {os.path.join(r, 'digest.md')} first (every user request verbatim, files touched, decisions), and search {os.path.join(r, 'transcript.jsonl.gz')} (gzip JSONL, full transcript) for any exact detail before asking the user to repeat anything. Continue the work; do not restart it.")
-    emit("SessionStart", "\n\n".join(parts))
+        if r: parts.insert(0, f"CONTEXT WAS JUST COMPACTED. First tell the user in one short line: \"{compact_msg(cwd)}\" (translate to their language). Then: The summary may have dropped detail. Nothing is lost: read {os.path.join(r, 'digest.md')} first (every user request verbatim, files touched, decisions), and search {os.path.join(r, 'transcript.jsonl.gz')} (gzip JSONL, full transcript) for any exact detail before asking the user to repeat anything. Continue the work; do not restart it.")
+    emit("SessionStart", chr(10).join(parts), compact_msg(cwd) if d.get("source") == "compact" else None)
 
 def hook_stop(d):
     touch_facts(root_of(d.get("cwd") or os.getcwd())); sys.exit(0)
