@@ -1,0 +1,14 @@
+{
+ "name": "fahad-plugins",
+ "owner": {
+  "name": "Fahad"
+ },
+ "plugins": [
+  {
+   "name": "fahad-project-memory",
+   "source": "./",
+   "description": "Project memory cards, auto handoff, usage in the status line, no co-author trailer."
+  }
+ ],
+ "description": "Zero-config project memory, handoff and usage tools"
+}
