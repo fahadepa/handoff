@@ -1,10 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Limit } from '../types'
+import type { Limit, Mode } from '../types'
 
 const limits = atom({ plugin: 'fahad-project-memory', key: 'limits' } as const, [] as Limit[])
 const ctx = atom({ plugin: 'fahad-project-memory', key: 'ctx' } as const, 0)
+const mode = atom({ plugin: 'fahad-project-memory', key: 'mode' } as const, 'mini' as Mode)
 const tick = atom({ plugin: 'fahad-project-memory', key: 'tick' } as const, 0)
 
 const line = (ls: Limit[], c: number) => {
@@ -33,6 +34,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    const saved = await $.store.get('mode')
+    if (saved === 'full' || saved === 'mini' || saved === 'hidden') await update($, mode, () => saved)
     const u = await $.session.usage()
     await update($, limits, () => u.rateLimits as Limit[])
     await update($, ctx, () => u.context.percent ?? 0)
@@ -73,56 +76,66 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const ls = await read($, limits)
     await read($, tick)
+    const m = await read($, mode)
     const s = ls.find(l => l.kind === 'five_hour')
     const w = ls.find(l => l.kind === 'seven_day')
     const c = await read($, ctx)
     if (e.props.hasSurvey || (!s && !w && !c)) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const now = Date.now()
+    const worst = Math.max(s?.percentUsed ?? 0, w?.percentUsed ?? 0, c)
+
+    if (m === 'hidden') {
+      return (
+        <Box>
+          <Button key="show" label={`${clockGlyph(worst)} usage ${worst}%`} onPress={async () => { await update($, mode, () => 'mini'); await $.store.set('mode', 'mini') }} />
+        </Box>
+      )
+    }
+
+    if (m === 'mini') {
+      return (
+        <Box>
+          {s ? <Text color={color(s.percentUsed)}>{clockGlyph(s.percentUsed)} {s.percentUsed}%{s.resetsAt ? ` ${left(Date.parse(s.resetsAt) - now)}` : ''}  </Text> : null}
+          {w ? <Text color={color(w.percentUsed)}>▦ {w.percentUsed}%  </Text> : null}
+          {c ? <Text color={c >= 85 ? 'red' : c >= 70 ? 'yellow' : 'green'}>▤ {c}%  </Text> : null}
+          <Button key="expand" label="[+]" onPress={async () => { await update($, mode, () => 'full'); await $.store.set('mode', 'full') }} />
+          <Button key="hide" label="[x]" onPress={async () => { await update($, mode, () => 'hidden'); await $.store.set('mode', 'hidden') }} />
+        </Box>
+      )
+    }
+
     return (
-      <Box>
+      <Box flexDirection="column">
+        <Box>
+          <Button key="min" label="[–] minimize" onPress={async () => { await update($, mode, () => 'mini'); await $.store.set('mode', 'mini') }} />
+          <Button key="hide" label="[x] hide" onPress={async () => { await update($, mode, () => 'hidden'); await $.store.set('mode', 'hidden') }} />
+        </Box>
         {s ? (
           <Text>
             <Text color={color(s.percentUsed)}>{clockGlyph(s.percentUsed)} </Text>
             <Text bold>Session </Text>
             <Text color={color(s.percentUsed)}>{bar(s.percentUsed)}</Text>
             <Text bold> {s.percentUsed}%</Text>
-            {s.resetsAt ? (
-              <Text dimColor>
-                {'  resets in '}
-                {left(Date.parse(s.resetsAt) - now)}
-                {' ('}
-                {hhmm(new Date(s.resetsAt))}
-                {')'}
-              </Text>
-            ) : null}
+            {s.resetsAt ? <Text dimColor>{'  resets in '}{left(Date.parse(s.resetsAt) - now)}{' ('}{hhmm(new Date(s.resetsAt))}{')'}</Text> : null}
           </Text>
         ) : null}
-        {s && w ? <Text dimColor>{'   │   '}</Text> : null}
         {w ? (
           <Text>
             <Text color={color(w.percentUsed)}>▦ </Text>
             <Text bold>Week </Text>
             <Text color={color(w.percentUsed)}>{bar(w.percentUsed)}</Text>
             <Text bold> {w.percentUsed}%</Text>
-            {w.resetsAt ? (
-              <Text dimColor>
-                {'  resets '}
-                {DAYS[new Date(w.resetsAt).getDay()]} {new Date(w.resetsAt).getDate()} {MONTHS[new Date(w.resetsAt).getMonth()]}
-                {', '}
-                {hhmm(new Date(w.resetsAt))}
-              </Text>
-            ) : null}
+            {w.resetsAt ? <Text dimColor>{'  resets '}{DAYS[new Date(w.resetsAt).getDay()]} {new Date(w.resetsAt).getDate()} {MONTHS[new Date(w.resetsAt).getMonth()]}{', '}{hhmm(new Date(w.resetsAt))}</Text> : null}
           </Text>
         ) : null}
         {c ? (
           <Text>
-            <Text dimColor>{'   │   '}</Text>
             <Text color={c >= 85 ? 'red' : c >= 70 ? 'yellow' : 'green'}>▤ </Text>
             <Text bold>Context </Text>
             <Text color={c >= 85 ? 'red' : c >= 70 ? 'yellow' : 'green'}>{bar(c)}</Text>
             <Text bold> {c}%</Text>
-            <Text dimColor>{c >= 85 ? '  compacts soon, saved to handoff first' : '  auto-compact later; a full record is saved first'}</Text>
+            <Text dimColor>{c >= 85 ? '  compacts soon, saved to handoff first' : '  a full record is saved before compaction'}</Text>
           </Text>
         ) : null}
       </Box>
