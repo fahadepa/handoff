@@ -29,6 +29,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    $.ui.status(undefined) // clear the old pinned status text from earlier versions
     const saved = await $.store.get('mode')
     if (saved === 'full' || saved === 'mini' || saved === 'hidden') await update($, mode, () => saved)
     const u = await $.session.usage()
