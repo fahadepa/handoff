@@ -4,6 +4,7 @@ import type { Register } from 'claude-code'
 import type { Limit } from '../types'
 
 const limits = atom({ plugin: 'fahad-project-memory', key: 'limits' } as const, [] as Limit[])
+const ctx = atom({ plugin: 'fahad-project-memory', key: 'ctx' } as const, 0)
 const tick = atom({ plugin: 'fahad-project-memory', key: 'tick' } as const, 0)
 
 const BAR = 12
@@ -29,18 +30,29 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const u = await $.session.usage()
     await update($, limits, () => u.rateLimits as Limit[])
+    await update($, ctx, () => u.context.percent ?? 0)
     $.clock.every(60000, () => update($, tick, n => n + 1)) // redraw the countdown each minute
     return next(e)
   })
 
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('rateLimits')) await update($, limits, () => e.rateLimits as Limit[])
+    if (e.changed.includes('context')) await update($, ctx, () => e.context.percent ?? 0)
     return next(e)
   })
 
   // Never add the Claude co-author trailer or the "Generated with" footer.
   on('attribution.text', { kind: 'commit' }, () => ({ text: '' }))
   on('attribution.text', { kind: 'pr' }, () => ({ text: '' }))
+
+  // Compaction: ask the summarizer to keep exact asks and decisions; the full record is saved by the PreCompact hook.
+  on('session.compact', async ($, e, next) => {
+    try {
+      return await next({ ...e, instructions: `${e.instructions ?? ''} Keep every user request, decision, file path and open task exactly; a full record is saved on disk, so mention where details were dropped.`.trim() })
+    } catch {
+      return next(e) // never block a compaction
+    }
+  })
 
   // Near the 5h limit: tell the model to save its handoff first. Only past 85%, so the prompt cache is rarely touched.
   on('prompt.compose', async ($, e, next) => {
@@ -55,7 +67,8 @@ export const register: Register = on => {
     await read($, tick)
     const s = ls.find(l => l.kind === 'five_hour')
     const w = ls.find(l => l.kind === 'seven_day')
-    if (e.props.hasSurvey || (!s && !w)) return next(e)
+    const c = await read($, ctx)
+    if (e.props.hasSurvey || (!s && !w && !c)) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const now = Date.now()
     return (
@@ -92,6 +105,16 @@ export const register: Register = on => {
                 {hhmm(new Date(w.resetsAt))}
               </Text>
             ) : null}
+          </Text>
+        ) : null}
+        {c ? (
+          <Text>
+            <Text dimColor>{'   │   '}</Text>
+            <Text color={c >= 85 ? 'red' : c >= 70 ? 'yellow' : 'green'}>▤ </Text>
+            <Text bold>Context </Text>
+            <Text color={c >= 85 ? 'red' : c >= 70 ? 'yellow' : 'green'}>{bar(c)}</Text>
+            <Text bold> {c}%</Text>
+            <Text dimColor>{c >= 85 ? '  compacts soon, saved to handoff first' : '  auto-compact later; a full record is saved first'}</Text>
           </Text>
         ) : null}
       </Box>

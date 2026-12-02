@@ -1,7 +1,7 @@
 {
  "name": "fahad-project-memory",
  "description": "Per-project memory cards, automatic handoff on account switch, and a plan-usage band. Local only, no network.",
- "version": "0.2.0",
+ "version": "0.3.0",
  "license": "MIT",
  "author": {
   "name": "Fahad"

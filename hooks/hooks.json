@@ -22,6 +22,26 @@
      }
     ]
    }
+  ],
+  "PreCompact": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "python \"${CLAUDE_PLUGIN_ROOT}/scripts/kit.py\" hook pre-compact"
+     }
+    ]
+   }
+  ],
+  "PostCompact": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "python \"${CLAUDE_PLUGIN_ROOT}/scripts/kit.py\" hook post-compact"
+     }
+    ]
+   }
   ]
  }
 }

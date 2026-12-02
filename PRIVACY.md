@@ -9,6 +9,7 @@ What it reads
 
 What it writes (all local)
 - `~/.claude/project-memory/` : `INDEX.md`, `cards/<project>.md`, `.state.json`.
+- `~/.claude/project-memory/records/<project>/<time>/`: before a compaction, a gzip copy of that session's transcript and a digest (local only, last 5 kept). Delete the folder any time.
 - In a git project: `CLAUDE.local.md` (a pointer to the card) and two lines in `.gitignore`.
 
 What it changes in a session

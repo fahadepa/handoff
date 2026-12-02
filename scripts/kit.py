@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """fahad-project-memory: project memory, auto handoff, measured usage. Stdlib only, all local.
-Hooks:  kit.py hook session-start | stop      (JSON on stdin from Claude Code)
+Hooks:  kit.py hook session-start | stop | pre-compact | post-compact      (JSON on stdin from Claude Code)
 CLI:    kit.py status | mem-init [dir] | mem-log "text" [--dir D] | usage"""
-import sys, os, json, re, subprocess, hashlib, datetime as dt
+import sys, os, json, re, subprocess, hashlib, gzip, shutil, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import usage_scan
 
@@ -113,6 +113,63 @@ def card_text(slug, limit=60):
     try: return "\n".join(open(card_path(slug), encoding="utf8").read().splitlines()[:limit])
     except OSError: return ""
 
+
+# ---------- compaction record: nothing is lost when the context is compacted ----------
+REC = os.path.join(MEM, "records")
+KEEP = 5   # records kept per project
+
+def _txt(c, cap):
+    t = c if isinstance(c, str) else chr(10).join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    t = re.sub(r"<(system-reminder|browser_instruction)>.*?</>", "", t, flags=re.S).strip()
+    if t.startswith(("Base directory for this skill", "[SYSTEM NOTIFICATION")): return ""
+    return t if len(t) <= cap else t[:cap] + f" ...[+{len(t) - cap} chars, see transcript]"
+
+def digest(tp):
+    users, tools, said = [], [], []
+    for line in open(tp, encoding="utf8", errors="ignore"):
+        try: d = json.loads(line)
+        except ValueError: continue
+        m = d.get("message") if isinstance(d.get("message"), dict) else {}
+        ts = (d.get("timestamp") or "")[:16]
+        if d.get("type") == "user" and not d.get("isMeta"):
+            t = _txt(m.get("content", ""), 3000)
+            if t and not t.startswith(("<command-", "Caveat:")): users.append(f"[{ts}] {t}")
+        elif d.get("type") == "assistant":
+            for b in (m.get("content") if isinstance(m.get("content"), list) else []):
+                if b.get("type") == "text" and b.get("text", "").strip(): said.append(f"[{ts}] {_txt(b['text'], 700)}")
+                elif b.get("type") == "tool_use":
+                    i = b.get("input", {}); n = b.get("name")
+                    if n in ("Write", "Edit", "NotebookEdit"): tools.append(f"{n} {i.get('file_path') or i.get('notebook_path')}")
+                    elif n in ("Bash", "PowerShell"): tools.append(f"{n}: {(i.get('description') or i.get('command', ''))[:160]}")
+                    elif n == "Agent": tools.append(f"Agent: {i.get('description', '')}")
+    uniq = list(dict.fromkeys(tools))
+    return users, uniq, said
+
+def pre_compact(d):
+    tp = d.get("transcript_path")
+    if not tp or not os.path.isfile(tp): return
+    cwd = d.get("cwd") or os.getcwd(); root = root_of(cwd); slug = slug_of(root)
+    out = os.path.join(REC, slug, NOW().strftime("%Y%m%d_%H%M%S")); os.makedirs(out, exist_ok=True)
+    with open(tp, "rb") as f, gzip.open(os.path.join(out, "transcript.jsonl.gz"), "wb") as g: shutil.copyfileobj(f, g)
+    users, tools, said = digest(tp)
+    md = [f"# Pre-compact record ({d.get('trigger', '?')}) {NOW():%Y-%m-%d %H:%M}", f"Project: {slug} ({root})", f"Full transcript: {os.path.join(out, 'transcript.jsonl.gz')} (gzip JSONL, nothing removed)", "",
+          "## Project card at this moment", card_text(slug, 80), "", f"## Every user request ({len(users)}), verbatim", *users, "",
+          f"## Files written/edited and commands run ({len(tools)})", *[f"- {t}" for t in tools], "", f"## Assistant statements ({len(said)}, each cut at 700 chars)", *said]
+    open(os.path.join(out, "digest.md"), "w", encoding="utf8").write(chr(10).join(md))
+    runs = sorted(os.listdir(os.path.join(REC, slug)))
+    for old in runs[:-KEEP]: shutil.rmtree(os.path.join(REC, slug, old), ignore_errors=True)
+
+def latest_record(slug):
+    base = os.path.join(REC, slug)
+    if not os.path.isdir(base): return None
+    runs = sorted(os.listdir(base)); return os.path.join(base, runs[-1]) if runs else None
+
+def post_compact(d):
+    root = root_of(d.get("cwd") or os.getcwd()); r = latest_record(slug_of(root))
+    if r and os.path.exists(card_path(slug_of(root))):
+        try: mem_log(f"context compacted ({d.get('trigger', '?')}); full record {r}", root)
+        except Exception: pass
+
 # ---------- hooks ----------
 def emit(event, ctx):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": ctx}}))
@@ -128,6 +185,9 @@ def hook_session_start(d):
     parts.append("PROJECT INDEX (" + INDEX + "):\n" + idx)
     parts.append(f"CURRENT PROJECT CARD ({'NEW, only auto facts known: ask nothing, explore minimally, fill Scope/State/Next from what you learn' if new else 'existing'}):\n" + card_text(slug))
     parts.append(usage_line())
+    if d.get("source") == "compact":
+        r = latest_record(slug)
+        if r: parts.insert(0, f"CONTEXT WAS JUST COMPACTED. The summary may have dropped detail. Nothing is lost: read {os.path.join(r, 'digest.md')} first (every user request verbatim, files touched, decisions), and search {os.path.join(r, 'transcript.jsonl.gz')} (gzip JSONL, full transcript) for any exact detail before asking the user to repeat anything. Continue the work; do not restart it.")
     emit("SessionStart", "\n\n".join(parts))
 
 def hook_stop(d):
@@ -139,7 +199,7 @@ def main():
     if a[0] == "hook":
         try: d = json.load(sys.stdin)
         except Exception: d = {}
-        {"session-start": hook_session_start, "stop": hook_stop}[a[1]](d)
+        {"session-start": hook_session_start, "stop": hook_stop, "pre-compact": pre_compact, "post-compact": post_compact}[a[1]](d)
     elif a[0] == "mem-init": print(mem_init(a[1] if len(a) > 1 else os.getcwd()))
     elif a[0] == "mem-log":
         cwd = a[a.index("--dir") + 1] if "--dir" in a else os.getcwd(); mem_log(a[1], cwd); touch_facts(root_of(cwd)); print("logged")
