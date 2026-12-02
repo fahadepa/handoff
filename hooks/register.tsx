@@ -42,6 +42,14 @@ export const register: Register = on => {
   on('attribution.text', { kind: 'commit' }, () => ({ text: '' }))
   on('attribution.text', { kind: 'pr' }, () => ({ text: '' }))
 
+  // Near the 5h limit: tell the model to save its handoff first. Only past 85%, so the prompt cache is rarely touched.
+  on('prompt.compose', async ($, e, next) => {
+    const out = await next(e)
+    const s = (await read($, limits)).find(l => l.kind === 'five_hour')
+    if (!s || s.percentUsed < 85) return out
+    return { sections: [...out.sections, { id: 'fahad-project-memory:limit', scope: 'session', text: `Plan 5-hour limit is ${s.percentUsed}% used. Update the project card now (State, Next, one log line) so the next session or account continues without loss.` }] }
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const ls = await read($, limits)
     await read($, tick)

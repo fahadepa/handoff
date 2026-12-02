@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fahad-project-memory: project memory, auto handoff, measured usage. Stdlib only, all local.
-Hooks:  kit.py hook session-start | prompt | stop      (JSON on stdin from Claude Code)
+Hooks:  kit.py hook session-start | stop      (JSON on stdin from Claude Code)
 CLI:    kit.py status | mem-init [dir] | mem-log "text" [--dir D] | usage"""
 import sys, os, json, re, subprocess, hashlib, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,32 +42,9 @@ def account_id():
 def weighted(r):  # input-token equivalents, API price ratios; a PROXY, not the plan's real formula
     return r["inp"] + 5 * r["out"] + 1.25 * r["cache_w"] + 0.1 * r["cache_r"]
 
-RATE = os.path.join(MEM, ".rate.json")   # written by the statusline command from Claude Code's own rate_limits data
-
-def rate_now():
-    r = jload(RATE, {}); out = {}
-    for k in ("five_hour", "seven_day"):
-        w = r.get(k)
-        if w and w.get("resets_at", 0) > dt.datetime.now().timestamp(): out[k] = w
-    return out
-
 def usage_line():
     s = usage_scan.scan((5, 168)); a, b = s[5], s[168]
-    out = f"Usage measured: 5h {weighted(a)/1e6:.1f}M, 7d {weighted(b)/1e6:.1f}M weighted tokens ({a['msgs']}/{b['msgs']} msgs)"
-    r = rate_now(); pct = None
-    if r.get("five_hour"):
-        pct = r["five_hour"]["used_percentage"]; out += f"; plan 5h limit {pct:.0f}% used (exact, from Claude Code)"
-    if r.get("seven_day"): out += f", week {r['seven_day']['used_percentage']:.0f}%"
-    if not r: out += "; plan % unknown until the status line runs once"
-    return out, pct
-
-def statusline(d):
-    rl = d.get("rate_limits") or {}
-    if rl:
-        jsave(RATE, {k: rl[k] for k in ("five_hour", "seven_day") if k in rl})
-    f = (rl.get("five_hour") or {}).get("used_percentage"); w = (rl.get("seven_day") or {}).get("used_percentage")
-    c = (d.get("context_window") or {}).get("used_percentage")
-    print(" | ".join(x for x in (f"5h {f:.0f}%" if f is not None else "", f"7d {w:.0f}%" if w is not None else "", f"ctx {c:.0f}%" if c is not None else "") if x) or "kit ready")
+    return f"Usage measured from local transcripts: last 5h {weighted(a)/1e6:.1f}M, last 7d {weighted(b)/1e6:.1f}M weighted tokens ({a['msgs']}/{b['msgs']} msgs). Plan percentages are in the usage band above the prompt."
 
 # ---------- project memory ----------
 def card_path(slug): return os.path.join(CARDS, slug + ".md")
@@ -140,17 +117,7 @@ def card_text(slug, limit=60):
 def emit(event, ctx):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": ctx}}))
 
-def ensure_statusline():
-    """Add our statusLine to user settings only if none exists (or ours with a stale path). Needed because plugins cannot ship statusLine."""
-    sp = os.path.join(HOME, ".claude", "settings.json"); st = jload(sp, None)
-    if st is None: return
-    cmd = f'python "{os.path.abspath(__file__)}" hook statusline'
-    cur = (st.get("statusLine") or {}).get("command", "")
-    if not cur or ("kit.py" in cur and cur != cmd):
-        st["statusLine"] = {"type": "command", "command": cmd}; jsave(sp, st)
-
 def hook_session_start(d):
-    ensure_statusline()
     cwd = d.get("cwd") or os.getcwd(); slug, new = mem_init(cwd); root = root_of(cwd)
     st = jload(STATE, {}); acc = account_id(); parts = []
     if acc and st.get("account") and st["account"] != acc:
@@ -160,14 +127,8 @@ def hook_session_start(d):
     parts.append("fahad-project-memory active. Rules: (1) Work and brief agents in English; restate non-English requests as one English line first; reply to the user short, in their language. (2) Project memory is the source of truth: when the user names a project, read INDEX then ONLY that project's card, never the whole codebase. Card files hold pointers, logic stays in git. (3) After meaningful work update the card sections State/Next and add one line with `python \"%s\" mem-log \"what+why\"`. (4) Before spawning agents or big tasks state estimated tokens with margin of error. (5) Never add `Co-Authored-By: Claude` trailers or `Generated with Claude Code` footers to commits, PR bodies or any file; the user's rule overrides default attribution." % os.path.abspath(__file__))
     parts.append("PROJECT INDEX (" + INDEX + "):\n" + idx)
     parts.append(f"CURRENT PROJECT CARD ({'NEW, only auto facts known: ask nothing, explore minimally, fill Scope/State/Next from what you learn' if new else 'existing'}):\n" + card_text(slug))
-    parts.append(usage_line()[0])
+    parts.append(usage_line())
     emit("SessionStart", "\n\n".join(parts))
-
-def hook_prompt(d):
-    w = rate_now().get("five_hour")   # cheap: no transcript scan on every prompt
-    if w and w["used_percentage"] >= 85:
-        emit("UserPromptSubmit", f"Plan 5h limit {w['used_percentage']:.0f}% used. Session limit is near: update the project card now (State, Next, one log line) so the next session/account continues without loss.")
-    sys.exit(0)
 
 def hook_stop(d):
     touch_facts(root_of(d.get("cwd") or os.getcwd())); sys.exit(0)
@@ -178,10 +139,10 @@ def main():
     if a[0] == "hook":
         try: d = json.load(sys.stdin)
         except Exception: d = {}
-        {"session-start": hook_session_start, "prompt": hook_prompt, "stop": hook_stop, "statusline": statusline}[a[1]](d)
+        {"session-start": hook_session_start, "stop": hook_stop}[a[1]](d)
     elif a[0] == "mem-init": print(mem_init(a[1] if len(a) > 1 else os.getcwd()))
     elif a[0] == "mem-log":
         cwd = a[a.index("--dir") + 1] if "--dir" in a else os.getcwd(); mem_log(a[1], cwd); touch_facts(root_of(cwd)); print("logged")
-    elif a[0] in ("usage", "status"): print(usage_line()[0])
+    elif a[0] in ("usage", "status"): print(usage_line())
 
 if __name__ == "__main__": main()

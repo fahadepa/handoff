@@ -1,11 +1,23 @@
 {
  "name": "fahad-project-memory",
- "description": "Per-project memory cards, automatic handoff on account switch or limit, measured token usage and plan-limit status line. Zero config, stdlib Python, all data stays local.",
- "version": "0.1.0",
+ "description": "Per-project memory cards, automatic handoff on account switch, and a plan-usage band. Local only, no network.",
+ "version": "0.2.0",
  "license": "MIT",
  "author": {
   "name": "Fahad"
  },
  "repository": "https://github.com/fahadepa/handoff",
- "types": "./types/index.d.ts"
+ "types": "./types/index.d.ts",
+ "displayName": "Fahad Project Memory",
+ "icon": "./.claude-plugin/icon.png",
+ "documentationUrl": "https://github.com/fahadepa/handoff#readme",
+ "supportUrl": "https://github.com/fahadepa/handoff/issues",
+ "privacyPolicyUrl": "https://github.com/fahadepa/handoff/blob/main/PRIVACY.md",
+ "homepage": "https://github.com/fahadepa/handoff",
+ "keywords": [
+  "memory",
+  "handoff",
+  "usage",
+  "claude-code"
+ ]
 }
